@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <title>Roue Digitale Nescafé</title>
+  <style>
+    html, body {
+      height: 100%;
+      margin: 0;
+      display: flex;
+      flex-direction: row;
+      justify-content: center;
+      align-items: center;
+      background-color: #fff8f0;
+      font-family: sans-serif;
+    }
+    #results {
+      margin-right: 40px;
+    }
+    #results table {
+      border-collapse: collapse;
+      width: 300px;
+    }
+    #results th, #results td {
+      padding: 8px 12px;
+      text-align: left;
+    }
+    #results td.count {
+      font-weight: bold;
+    }
+    #wheel {
+      position: relative;
+      width: 500px;
+      height: 500px;
+      border-radius: 50%;
+      border: 10px solid #d92b2b;
+      overflow: hidden;
+      box-shadow: 0 0 15px rgba(0,0,0,0.2);
+    }
+    #logo {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 100px;
+      height: 100px;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      background: white;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      z-index: 10;
+      cursor: pointer;
+    }
+    #logo img {
+      max-width: 80%;
+    }
+    #pointer {
+      position: absolute;
+      top: -15px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 0;
+      height: 0;
+      border-left: 20px solid transparent;
+      border-right: 20px solid transparent;
+      border-bottom: 30px solid #d92b2b;
+      z-index: 30;
+    }
+    canvas {
+      border-radius: 50%;
+    }
+  </style>
+</head>
+<body>
+  <div id="results"></div>
+  <div id="wheel">
+    <div id="pointer"></div>
+    <canvas id="canvas" width="500" height="500"></canvas>
+    <div id="logo" onclick="spinWheel()">
+      <img src="nescafe-logo.png" alt="Logo">
+    </div>
+  </div>
+
+  <audio id="winSound" src="win.mp3"></audio>
+  <audio id="loseSound" src="lose.mp3"></audio>
+
+  <script>
+    const urlParams = new URLSearchParams(window.location.search);
+    const baID = urlParams.get('ba') || 'unknown';
+    const storageKey = `nescafe_wheel_${baID}`;
+
+    const baseSegments = [
+      { label: 'P1\n3 Sticks 1.5g', color: '#d92b2b', textColor: '#fff', quota: 50 },
+      { label: 'P2\n1 Mini Mug', color: '#000000', textColor: '#fff', quota: 30 },
+      { label: 'P3\n1 Mug', color: '#d92b2b', textColor: '#fff', quota: 20 },
+      { label: 'P4\n1 Mug + 1 Mini Mug', color: '#000000', textColor: '#fff', quota: 10 },
+      { label: 'P5\n1 Mug + 1 Mini Mug + 3 Sticks', color: '#d92b2b', textColor: '#fff', quota: 5 },
+    ];
+
+    let segments = JSON.parse(localStorage.getItem(storageKey)) || baseSegments.map(s => ({ ...s, count: 0 }));
+
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const angle = (2 * Math.PI) / segments.length;
+    let currentRotation = 0;
+    const winSound = document.getElementById('winSound');
+    const loseSound = document.getElementById('loseSound');
+
+    function drawWheel() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      for (let i = 0; i < segments.length; i++) {
+        const start = angle * i + currentRotation;
+        const end = start + angle;
+
+        ctx.beginPath();
+        ctx.moveTo(250, 250);
+        ctx.arc(250, 250, 250, start, end);
+        ctx.fillStyle = segments[i].color;
+        ctx.fill();
+
+        ctx.save();
+        ctx.translate(250, 250);
+        ctx.rotate(start + angle / 2);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = segments[i].textColor;
+        ctx.font = 'bold 14px sans-serif';
+        const lines = segments[i].label.split('\n');
+        for (let j = 0; j < lines.length; j++) {
+          ctx.fillText(lines[j], 180, -10 + j * 18);
+        }
+        ctx.restore();
+      }
+    }
+
+    function updateResults() {
+      const resultDiv = document.getElementById('results');
+      resultDiv.innerHTML = `
+        <table>
+          <thead><tr><th>Palier</th><th>Gagnés</th></tr></thead>
+          <tbody>
+            ${segments.map(seg => `
+              <tr><td>${seg.label.replace('\n', ' ')}</td><td class="count">${seg.count}</td></tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    drawWheel();
+    updateResults();
+
+    function spinWheel() {
+      const totalQuota = segments.reduce((sum, seg) => sum + (seg.quota - seg.count), 0);
+      if (totalQuota <= 0) {
+        alert('🎉 Tous les cadeaux ont été distribués !');
+        return;
+      }
+
+      const segmentIndex = pickSegmentByQuota();
+      const stopAngle = (angle * segmentIndex + angle / 2);
+      const extraRotations = 10;
+      const spinAngle = extraRotations * 2 * Math.PI + (2 * Math.PI - stopAngle);
+      const duration = 6000;
+      const frameRate = 1000 / 60;
+      const totalFrames = duration / frameRate;
+      let frame = 0;
+      const initialRotation = currentRotation;
+      const targetRotation = initialRotation + spinAngle;
+
+      const animate = () => {
+        frame++;
+        const progress = frame / totalFrames;
+        const eased = easeOutCubic(progress);
+        currentRotation = initialRotation + (targetRotation - initialRotation) * eased;
+        drawWheel();
+
+        if (frame < totalFrames) {
+          requestAnimationFrame(animate);
+        } else {
+          currentRotation = targetRotation % (2 * Math.PI);
+          showResult(segmentIndex);
+          sendToGoogleSheet(segmentIndex);
+        }
+      };
+
+      requestAnimationFrame(animate);
+    }
+
+    function easeOutCubic(t) {
+      return 1 - Math.pow(1 - t, 3);
+    }
+
+    function pickSegmentByQuota() {
+      const availableSegments = segments.filter(s => s.count < s.quota);
+      const adjustedTotal = availableSegments.reduce((sum, s) => sum + (s.quota - s.count), 0);
+      const rand = Math.random() * adjustedTotal;
+      let sum = 0;
+      for (let i = 0; i < availableSegments.length; i++) {
+        sum += availableSegments[i].quota - availableSegments[i].count;
+        if (rand < sum) return segments.indexOf(availableSegments[i]);
+      }
+      return segments.indexOf(availableSegments[availableSegments.length - 1]);
+    }
+
+    function showResult(index) {
+      const segment = segments[index];
+      if (segment.count < segment.quota) {
+        segments[index].count++;
+        localStorage.setItem(storageKey, JSON.stringify(segments));
+        updateResults();
+        winSound.play();
+        alert('🎉 Félicitations ! Vous avez gagné : ' + segment.label.replace('\n', ' '));
+      } else {
+        loseSound.play();
+        alert('❌ Ce palier est épuisé. Veuillez réessayer.');
+      }
+    }
+
+    function sendToGoogleSheet(index) {
+      const segment = segments[index];
+      fetch('https://script.google.com/macros/s/https://script.google.com/macros/s/AKfycbz2ew0MapAqpLXymyIs0hkXNjp6QPmzsJArj_3cu0v5IKJ3dE3Yz3AhR4azkUeTuYiV/exec/exec', {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          timestamp: new Date().toISOString(),
+          baID: baID,
+          palier: segment.label.replace('\n', ' '),
+          gain: segment.count
+        })
+      });
+    }
+  </script>
+</body>
+</html>
